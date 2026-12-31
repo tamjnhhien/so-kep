@@ -19,34 +19,33 @@ public final class Ledger {
     private final List<PostedEntry> entries = new ArrayList<>();
     /** Khóa idempotency: mã giao dịch → bút toán đã ghi bằng mã đó. */
     private final Map<String, PostedEntry> byRequestId = new HashMap<>();
+    private final Map<String, Long> balances = new HashMap<>();
     private final Set<Integer> reversed = new HashSet<>();
 
     public PostResult post(JournalEntry entry) {
+        if (!wellFormed(entry)) {
+            return rejected(RejectReason.BAD_ENTRY);
+        }
         return record(entry, OptionalInt.empty());
     }
 
     public PostResult reverse(int entryNo, String requestId) {
+        if (isBlank(requestId)) {
+            return rejected(RejectReason.BAD_ENTRY);
+        }
         if (entryNo < 1 || entryNo > entries.size()) {
-            return new Rejected(RejectReason.NOT_FOUND, 0);
+            return rejected(RejectReason.NOT_FOUND);
         }
         JournalEntry original = entries.get(entryNo - 1).entry();
         List<Posting> flipped = original.postings().stream()
                 .map(p -> new Posting(p.account(), p.side().opposite(), p.amount()))
                 .toList();
-        var reversal = new JournalEntry(requestId, "Đảo bút toán #" + entryNo, flipped);
+        var reversal = new JournalEntry(requestId, original.description(), flipped);
         return record(reversal, OptionalInt.of(entryNo));
     }
 
     public long balanceOf(String account) {
-        long balance = 0;
-        for (PostedEntry posted : entries) {
-            for (Posting p : posted.entry().postings()) {
-                if (p.account().equals(account)) {
-                    balance = Math.addExact(balance, signed(p));
-                }
-            }
-        }
-        return balance;
+        return balances.getOrDefault(account, 0L);
     }
 
     public List<PostedEntry> journal() {
@@ -57,51 +56,97 @@ public final class Ledger {
         return List.copyOf(newestFirst);
     }
 
+    /** Thứ tự kiểm theo hợp đồng: (BAD_ENTRY đã qua) mã giao dịch, EMPTY, BAD_AMOUNT, UNBALANCED. */
     private PostResult record(JournalEntry entry, OptionalInt reverses) {
-        // Kiểm mã giao dịch trước mọi luật khác: lần gửi lại phải nhận đúng kết quả của lần đầu.
         PostedEntry earlier = byRequestId.get(entry.requestId());
         if (earlier != null) {
             boolean sameContent = earlier.entry().equals(entry) && earlier.reverses().equals(reverses);
-            return sameContent
-                    ? new Duplicate(earlier.entryNo())
-                    : new Rejected(RejectReason.REQUEST_ID_REUSED, differenceOrZero(entry));
-        }
-        if (entry.postings().isEmpty()) {
-            return new Rejected(RejectReason.EMPTY, 0);
-        }
-        if (!allAmountsValid(entry)) {
-            return new Rejected(RejectReason.BAD_AMOUNT, 0);
-        }
-        long difference = difference(entry);
-        if (difference != 0) {
-            return new Rejected(RejectReason.UNBALANCED, difference);
+            return sameContent ? new Duplicate(earlier.entryNo()) : rejected(RejectReason.REQUEST_ID_REUSED);
         }
         if (reverses.isPresent() && reversed.contains(reverses.getAsInt())) {
-            return new Rejected(RejectReason.ALREADY_REVERSED, 0);
+            return rejected(RejectReason.ALREADY_REVERSED);
+        }
+        if (entry.postings().isEmpty()) {
+            return rejected(RejectReason.EMPTY);
+        }
+        Totals totals = totals(entry.postings());
+        Map<String, Long> updated = totals == null ? null : balancesAfter(entry.postings());
+        if (updated == null) {
+            return rejected(RejectReason.BAD_AMOUNT);
+        }
+        long difference = totals.debit() - totals.credit();
+        if (difference != 0) {
+            return new Rejected(RejectReason.UNBALANCED, difference);
         }
 
         var posted = new PostedEntry(entries.size() + 1, entry, reverses);
         entries.add(posted);
         byRequestId.put(entry.requestId(), posted);
+        balances.putAll(updated);
         reverses.ifPresent(reversed::add);
         return new Posted(posted.entryNo());
     }
 
-    private static boolean allAmountsValid(JournalEntry entry) {
-        return entry.postings().stream().allMatch(p -> p.amount() > 0 && p.amount() <= MAX_AMOUNT);
+    private record Totals(long debit, long credit) {
     }
 
-    private static long differenceOrZero(JournalEntry entry) {
-        return allAmountsValid(entry) ? difference(entry) : 0;
-    }
-
-    /** Chỉ gọi khi mọi số tiền hợp lệ; addExact để tràn số thành lỗi thay vì lặng lẽ sai. */
-    private static long difference(JournalEntry entry) {
-        long sum = 0;
-        for (Posting p : entry.postings()) {
-            sum = Math.addExact(sum, signed(p));
+    /** null khi có số tiền sai hay tổng một vế vượt MAX_AMOUNT. */
+    private static Totals totals(List<Posting> postings) {
+        long debit = 0;
+        long credit = 0;
+        for (Posting p : postings) {
+            if (p.amount() <= 0 || p.amount() > MAX_AMOUNT) {
+                return null;
+            }
+            // Tổng cũ và số mới đều không quá MAX_AMOUNT (2^53 - 1) nên phép cộng không thể tràn long.
+            if (p.side() == Side.NO) {
+                debit += p.amount();
+            } else {
+                credit += p.amount();
+            }
+            if (debit > MAX_AMOUNT || credit > MAX_AMOUNT) {
+                return null;
+            }
         }
-        return sum;
+        return new Totals(debit, credit);
+    }
+
+    /** Số dư mới của các tài khoản bị chạm, hoặc null nếu có số dư vượt MAX_AMOUNT. Chỉ gọi sau khi totals hợp lệ. */
+    private Map<String, Long> balancesAfter(List<Posting> postings) {
+        Map<String, Long> delta = new HashMap<>();
+        for (Posting p : postings) {
+            delta.merge(p.account(), signed(p), Long::sum);
+        }
+        Map<String, Long> updated = new HashMap<>();
+        for (Map.Entry<String, Long> d : delta.entrySet()) {
+            // |số dư cũ| và |delta| đều không quá MAX_AMOUNT, nên tổng không tràn long.
+            long next = balanceOf(d.getKey()) + d.getValue();
+            if (Math.abs(next) > MAX_AMOUNT) {
+                return null;
+            }
+            updated.put(d.getKey(), next);
+        }
+        return updated;
+    }
+
+    private static boolean wellFormed(JournalEntry entry) {
+        if (entry == null || isBlank(entry.requestId()) || entry.description() == null || entry.postings() == null) {
+            return false;
+        }
+        for (Posting p : entry.postings()) {
+            if (p == null || isBlank(p.account()) || p.side() == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static Rejected rejected(RejectReason reason) {
+        return new Rejected(reason, 0);
     }
 
     private static long signed(Posting p) {
