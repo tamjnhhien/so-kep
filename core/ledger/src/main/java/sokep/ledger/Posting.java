@@ -1,11 +1,5 @@
 package sokep.ledger;
 
-import java.util.Objects;
-
-/** Một dòng của bút toán. Số tiền là số nguyên đồng; kiểm tra hợp lệ nằm ở Ledger để trả lý do từ chối thay vì ném lỗi. */
+/** Một dòng của bút toán. Kiểm tra hợp lệ nằm ở Ledger để trả lý do từ chối thay vì ném lỗi; side null nghĩa là không phải NO hay CO. */
 public record Posting(String account, Side side, long amount) {
-    public Posting {
-        Objects.requireNonNull(account, "account");
-        Objects.requireNonNull(side, "side");
-    }
 }

@@ -1,6 +1,7 @@
 package sokep.ledger;
 
 public enum RejectReason {
+    BAD_ENTRY,
     UNBALANCED,
     EMPTY,
     BAD_AMOUNT,
