@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   createSeededLedger,
   explainRejectReason,
@@ -20,7 +20,29 @@ const DEFAULT_CO2 = "5.500";
 const ledger = createSeededLedger();
 const journal = ref(getJournal(ledger));
 
+// Hai phần nằm trên cùng một trang, nên tab sáng theo phần đang xem chứ không chỉ theo lần bấm cuối.
 const activeTab = ref("ghi");
+function syncTab() {
+  const top = document.getElementById("nhat-ky")?.getBoundingClientRect().top ?? Infinity;
+  const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+  activeTab.value = top < window.innerHeight * 0.4 || (atEnd && top < window.innerHeight) ? "nhat-ky" : "ghi";
+}
+onMounted(() => {
+  // Vue dựng trang sau khi trình duyệt đã tìm #nhat-ky, nên phải tự cuộn tới.
+  if (location.hash === "#nhat-ky") document.getElementById("nhat-ky")?.scrollIntoView();
+  syncTab();
+  // Màn hình cao thấy cả hai phần cùng lúc thì không có gì để cuộn, lúc đó theo địa chỉ và lần bấm.
+  if (location.hash === "#nhat-ky") activeTab.value = "nhat-ky";
+  addEventListener("scroll", syncTab, { passive: true });
+  addEventListener("resize", syncTab);
+});
+onBeforeUnmount(() => {
+  removeEventListener("scroll", syncTab);
+  removeEventListener("resize", syncTab);
+});
+
+const titleEl = ref(null);
+const postButton = ref(null);
 
 const no1Raw = ref(DEFAULT_NO1);
 const co1Raw = ref(DEFAULT_CO1);
@@ -60,7 +82,8 @@ function nextReversalId() {
 
 function resetDraftSubmission() {
   clearDotTimers();
-  requestId.value = nextRequestId();
+  // Lệnh chưa ghi thì vẫn là lệnh đó, giữ nguyên mã; chỉ đổi mã khi sửa một lệnh đã ghi.
+  if (lastPostedEntryNo.value !== null) requestId.value = nextRequestId();
   lastPostedEntryNo.value = null;
   actionMessage.value = "";
   actionTone.value = "neutral";
@@ -185,6 +208,8 @@ function onFixBalance() {
     co2Raw.value = DEFAULT_CO2;
   }
   resetDraftSubmission();
+  // Nút vừa bấm biến mất; không dời tiêu điểm thì người dùng bàn phím bị ném về đầu trang.
+  nextTick(() => postButton.value?.focus());
 }
 
 function onPost() {
@@ -271,6 +296,7 @@ function onNewEntry() {
   co2Raw.value = DEFAULT_CO2;
   highlightEntryNo.value = null;
   resetDraftSubmission();
+  nextTick(() => titleEl.value?.focus());
 }
 
 function onReverse(targetEntryNo) {
@@ -333,7 +359,7 @@ function onReverse(targetEntryNo) {
 
     <main id="ghi" class="sk-main">
       <div class="entry-banner">
-        <h1 class="entry-title">An chuyển cho Bình</h1>
+        <h1 ref="titleEl" class="entry-title" tabindex="-1">An chuyển cho Bình</h1>
         <p class="entry-meta" data-testid="entry-meta">{{ draftSubtitle }}</p>
       </div>
 
@@ -393,7 +419,7 @@ function onReverse(targetEntryNo) {
       <div class="action-bar" data-testid="action-bar">
         <template v-if="canSubmit">
           <div class="action-buttons">
-            <button type="button" class="btn-primary" data-testid="btn-post" @click="onPost">
+            <button ref="postButton" type="button" class="btn-primary" data-testid="btn-post" @click="onPost">
               Ghi vào sổ
             </button>
             <button type="button" class="btn-outline" data-testid="btn-post-5" @click="onPostFiveTimes">
@@ -437,6 +463,7 @@ function onReverse(targetEntryNo) {
             >
               <span
                 class="five-dot"
+                role="img"
                 :class="dot.status === 'POSTED' ? 'five-dot--posted' : 'five-dot--duplicate'"
                 :aria-label="`Lần ${dot.index}: ${dot.status === 'POSTED' ? 'đã ghi vào sổ' : 'trùng mã, bỏ qua'}`"
               >

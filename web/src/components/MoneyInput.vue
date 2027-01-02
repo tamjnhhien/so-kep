@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from "vue";
-import { formatMoneyWithCursor } from "../money.js";
+import { cleanPastedMoney, formatMoneyWithCursor } from "../money.js";
 
 const props = defineProps({
   id: { type: String, required: true },
@@ -12,6 +12,7 @@ const props = defineProps({
 
 const emit = defineEmits(["update:modelValue"]);
 const inputEl = ref(null);
+const pasteNote = ref("");
 
 function applyFormatted(rawValue, selectionStart) {
   const el = inputEl.value;
@@ -48,7 +49,21 @@ function onKeydown(event) {
   }
 }
 
+function onPaste(event) {
+  const el = inputEl.value;
+  const pasted = event.clipboardData?.getData("text/plain");
+  if (!el || !pasted) return;
+  event.preventDefault();
+  const { text, note } = cleanPastedMoney(pasted);
+  pasteNote.value = note;
+  if (text === null) return;
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  applyFormatted(el.value.slice(0, start) + text + el.value.slice(end), start + text.length);
+}
+
 function onInput(event) {
+  pasteNote.value = "";
   const el = event.target;
   applyFormatted(el.value, el.selectionStart);
 }
@@ -71,10 +86,12 @@ function onInput(event) {
         :aria-describedby="error ? `${id}-error` : undefined"
         @keydown="onKeydown"
         @input="onInput"
+        @paste="onPaste"
       />
     </div>
     <p v-if="error" :id="`${id}-error`" class="money-row__error">
       {{ error }}
     </p>
+    <p class="money-row__note" role="status" :data-testid="`${id}-note`">{{ pasteNote }}</p>
   </div>
 </template>

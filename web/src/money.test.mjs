@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  cleanPastedMoney,
   formatMoneyWithCursor,
   formatVnd,
   MAX_SAFE_AMOUNT,
@@ -71,4 +72,20 @@ test("Giữ đúng vị trí con trỏ khi chèn hoặc xóa chữ số giữa 2
   const replaceLeadingZero = formatMoneyWithCursor("05", 2);
   assert.equal(replaceLeadingZero.parsed.formatted, "5");
   assert.equal(replaceLeadingZero.cursor, 1);
+});
+
+test("Dán số có phần lẻ không được nhân số tiền lên trăm lần", () => {
+  const paste = (s) => parseMoneyInput(cleanPastedMoney(s).text).value;
+  assert.equal(paste("2.000.000,50"), 2_000_000);
+  assert.match(cleanPastedMoney("2.000.000,50").note, /phần lẻ/);
+  assert.equal(paste("2,000,000.00"), 2_000_000);
+  assert.equal(cleanPastedMoney("2,000,000.00").note, "");
+  for (const s of ["2.000.000 đ", "2000000", "2,000,000", "VND 2 000 000"]) assert.equal(paste(s), 2_000_000, s);
+  assert.equal(paste("1.000"), 1_000);
+  for (const s of ["2 triệu", "1,5 tr", "500k"]) assert.equal(cleanPastedMoney(s).text, null, s);
+});
+
+test("Dấu trừ dài chép từ nơi khác vẫn là số âm", () => {
+  assert.equal(parseMoneyInput("−500").kind, "negative");
+  assert.equal(parseMoneyInput("–500").kind, "negative");
 });
