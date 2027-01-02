@@ -307,4 +307,37 @@ test.describe("Sổ Kép E2E trên dist (/so-kep/)", () => {
 
     guard.assertClean();
   });
+
+  test("8. Máy tính bảng dọc không tràn ngang, kể cả khi số tiền lớn nhất", async ({ page }) => {
+    for (const width of [768, 820, 834, 1024]) {
+      await page.setViewportSize({ width, height: 1180 });
+      await page.goto("./");
+      await page.reload();
+      await page.fill("#no1", "9007199254740991");
+      await page.fill("#co1", "9007199254740990");
+      await page.fill("#co2", "1");
+      await page.getByTestId("btn-post").click();
+      await expect(page.getByTestId("journal-row")).toHaveCount(6);
+      await assertNoHorizontalOverflow(page);
+    }
+  });
+
+  test("9. Dán số có phần lẻ giữ đúng số tiền; bấm nút bằng bàn phím không mất chỗ đứng", async ({ page }) => {
+    await page.goto("./");
+    await page.locator("#no1").selectText();
+    await page.locator("#no1").evaluate((el) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "3.000.000,50");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect(page.locator("#no1")).toHaveValue("3.000.000");
+    await expect(page.getByTestId("no1-note")).toContainText("phần lẻ");
+
+    await page.getByTestId("btn-fix").press("Enter");
+    await expect(page.getByTestId("btn-post")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("journal-row")).toHaveCount(6);
+    await page.getByTestId("btn-new-entry").press("Enter");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  });
 });

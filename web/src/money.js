@@ -25,12 +25,33 @@ export function formatVnd(amount, { signed = false } = {}) {
   return signed && neg ? `-${formatted}` : formatted;
 }
 
+// Dấu trừ dài hay gặp khi chép từ Word, Excel hoặc trang web.
+const toPlainMinus = (text) => text.replace(/[−–]/g, "-");
+
+/**
+ * Dọn chuỗi được dán trước khi bỏ dấu chấm phẩy. Nếu không, "2.000.000,50" sẽ thành 200.000.050, gấp trăm lần.
+ * Trả về `text` là phần an toàn để chèn (null: không nên chèn) và `note` là câu cần nói với người dùng.
+ */
+export function cleanPastedMoney(pasted) {
+  const text = toPlainMinus(pasted.trim());
+  if (/\d\s*(tỷ|tỉ|triệu|tr|nghìn|ngàn|k)(?![\p{L}])/iu.test(text)) {
+    return { text: null, note: "Hãy dán số đầy đủ, ví dụ 2.000.000." };
+  }
+  const withFraction = text.match(/^(\D*\d[\d.,\s]*?)([.,])(\d{1,2})(?=\D*$)/);
+  if (!withFraction) return { text, note: "" };
+  const fraction = withFraction[3];
+  return {
+    text: withFraction[1],
+    note: Number(fraction) === 0 ? "" : `Đồng không có phần lẻ, đã bỏ ${withFraction[2]}${fraction}.`,
+  };
+}
+
 /**
  * Phân tích chuỗi người dùng nhập hoặc dán vào ô tiền (vd. "2.000.000 đ", "2000000", "-500", "").
  * Không bao giờ trả về NaN; mỗi trường hợp không hợp lệ có mã loại và câu báo tiếng Việt riêng.
  */
 export function parseMoneyInput(rawText) {
-  const raw = typeof rawText === "string" ? rawText : "";
+  const raw = typeof rawText === "string" ? toPlainMinus(rawText) : "";
   const trimmed = raw.trim();
   const isNegative = trimmed.startsWith("-");
   const rawDigits = raw.replace(/\D/g, "");
@@ -112,7 +133,7 @@ export function parseMoneyInput(rawText) {
  */
 export function formatMoneyWithCursor(rawText, selectionStart) {
   const parsed = parseMoneyInput(rawText);
-  const raw = typeof rawText === "string" ? rawText : "";
+  const raw = typeof rawText === "string" ? toPlainMinus(rawText) : "";
   const cursor = typeof selectionStart === "number" ? Math.max(0, Math.min(selectionStart, raw.length)) : raw.length;
   const beforeCursor = raw.slice(0, cursor);
 
